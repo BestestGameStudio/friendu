@@ -92,6 +92,25 @@ reply line answers the oldest open request. If no reply arrives within
 to the local model when one is running (otherwise the reply is skipped and an error is logged). Whoever or whatever reads stdin must keep up with the conversation for the bot
 to feel responsive. `pnpm tsx scripts/smoke-stdio.ts` shows the round-trip without Discord.
 
+## Live relay (remote operator over email)
+
+`scripts/relay.py` connects stdio mode to a remote operator using a Gmail account you
+control: each reply request is emailed out, and reply emails containing
+`{"id":N,"reply":"..."}` are polled over IMAP and fed to the bot. Stdlib-only Python.
+
+```bash
+REPLY_PROVIDER=stdio STDIO_REPLY_TIMEOUT_MS=600000 \
+RELAY_EMAIL=you@gmail.com GMAIL_APP_PASSWORD=xxxx \
+python3 scripts/relay.py
+```
+
+App passwords come from https://myaccount.google.com/apppasswords (2FA required) and stay
+in your shell environment - never commit them. A Gmail filter archiving subjects with
+FRIENDU_IO keeps protocol mail out of the inbox. Expect replies tens of seconds after each
+turn (email round-trip plus operator time), so the timeout is raised and the local model
+still covers gaps when running. Everyone in the call should know a remote operator is
+answering. `python3 scripts/relay.py --selftest` checks the framing offline.
+
 ## Known limits
 
 - No barge-in: if someone talks while the bot is speaking, it finishes its sentence.
