@@ -7,6 +7,7 @@ function required(name: string): string {
 }
 
 export type RespondMode = 'wake' | 'always';
+export type ReplyProvider = 'ollama' | 'stdio';
 
 const botName = process.env.BOT_NAME ?? 'Friendu';
 
@@ -20,6 +21,10 @@ export const config = {
     .filter(Boolean)
     .concat(botName.toLowerCase()),
   respondMode: (process.env.RESPOND_MODE === 'always' ? 'always' : 'wake') as RespondMode,
+  // ollama = replies from the local model (default, unchanged). stdio = an operator answers
+  // reply requests over stdin/stdout; on timeout/EOF the local model answers, when running.
+  replyProvider: (process.env.REPLY_PROVIDER === 'stdio' ? 'stdio' : 'ollama') as ReplyProvider,
+  stdioReplyTimeoutMs: Number(process.env.STDIO_REPLY_TIMEOUT_MS ?? 120_000),
   ollamaUrl: process.env.OLLAMA_URL ?? 'http://127.0.0.1:11434',
   ollamaModel: process.env.OLLAMA_MODEL ?? 'qwen3:8b',
   whisperUrl: process.env.WHISPER_URL ?? 'http://127.0.0.1:8178',

@@ -76,6 +76,22 @@ Transcripts print to the console as `[voice] Name: text`.
 
 `pnpm tsx scripts/smoke.ts` runs the TTS → Whisper → LLM → TTS chain without Discord.
 
+## Letting a person or program reply (stdio mode)
+
+By default replies come from the local model (Ollama). Set `REPLY_PROVIDER=stdio` and the
+bot instead asks an operator for each reply over standard I/O:
+
+- stdout: `FRIENDU_IO {"type":"reply_request","id":1,"transcript":"Mitra: ...\nFriendu: ..."}`
+- stdin: one line with the reply: `{"id":1,"reply":"..."}` (exact - lines for requests that
+  already timed out are ignored) or plain text (answers the currently open request; fine for
+  a human, but a late line meant for a request that just timed out can land on the next one)
+
+Lines not starting with `FRIENDU_IO` are ordinary logs. Requests are serialized, so each
+reply line answers the oldest open request. If no reply arrives within
+`STDIO_REPLY_TIMEOUT_MS` (default 120s), or if the operator's stdin closes, the bot falls back
+to the local model when one is running (otherwise the reply is skipped and an error is logged). Whoever or whatever reads stdin must keep up with the conversation for the bot
+to feel responsive. `pnpm tsx scripts/smoke-stdio.ts` shows the round-trip without Discord.
+
 ## Known limits
 
 - No barge-in: if someone talks while the bot is speaking, it finishes its sentence.
