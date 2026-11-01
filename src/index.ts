@@ -8,10 +8,18 @@ import {
   SlashCommandBuilder,
 } from 'discord.js';
 import { config } from './config.js';
-import { conversationFor } from './conversation.js';
-import { generateReply } from './llm.js';
-import { loadTts } from './tts.js';
+import { broker } from './broker.js';
+import { attachLocalModel } from './llm.js';
+import { startStdio } from './stdio.js';
+import { serverToken } from './agent-token.js';
+import { startAgentApi, type AgentApi } from './ws.js';
+import { closeTts, loadFillers, loadTts } from './tts.js';
 import { getSession, joinChannel } from './voice.js';
+import { installCrashHandlers } from './crash.js';
+
+// Kokoro (whose phonemizer installs rethrowing handlers on import) loads in tts.ts's worker,
+// which replaces them there; this covers the main thread.
+installCrashHandlers();
 
 const commands = [
   new SlashCommandBuilder().setName('join').setDescription('Join your current voice channel'),
@@ -32,6 +40,29 @@ const commands = [
     .addStringOption((o) => o.setName('text').setDescription('What to say').setRequired(true)),
 ].map((c) => c.toJSON());
 
+// `tsx watch` (pnpm dev) reads stdin in its own process and restarts on any input, so stdio
+// replies never reach the bot. Only detectable when launched via a package script.
+if (config.replyProvider === 'stdio' && /\btsx\s+watch\b/.test(process.env.npm_lifecycle_script ?? '')) {
+  console.error('[stdio] REPLY_PROVIDER=stdio under `tsx watch` (pnpm dev): replies on stdin will be lost. Use `pnpm start`.');
+}
+
+// Reply sources are broker clients. In stdio and agent mode the local model only covers
+// expired turns (and, in agent mode, every turn while no agent is connected).
+if (config.replyProvider === 'stdio') startStdio(broker);
+attachLocalModel(broker, { primary: config.replyProvider === 'ollama' });
+
+let agentApi: AgentApi | undefined;
+if (config.agentApi) {
+  const { token, file } = serverToken(config.agentApiToken);
+  try {
+    agentApi = await startAgentApi(broker, { port: config.wsPort, token });
+    console.log(`[agent-api] listening on ws://127.0.0.1:${agentApi.port} and http://127.0.0.1:${agentApi.port}`);
+    console.log(file ? `[agent-api] token in ${file}` : '[agent-api] token from AGENT_API_TOKEN');
+  } catch (err) {
+    console.error(`[agent-api] could not listen on 127.0.0.1:${config.wsPort}: ${(err as Error).message}`);
+  }
+}
+
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages],
 });
@@ -49,9 +80,11 @@ client.once(Events.ClientReady, async (c) => {
       console.error(`[commands] ${guild.name}: ${(err as Error).message} (bot may lack the applications.commands scope there)`);
     }
   }
-  // Warm the TTS model so the first reply isn't slow.
+  // Load and warm the TTS model so the first reply isn't slow, then prerender the fillers.
   loadTts()
     .then(() => console.log('Kokoro TTS ready'))
+    .then(loadFillers)
+    .then(() => console.log('Fillers ready'))
     .catch((err) => console.error('[tts] failed to load:', err));
 });
 
@@ -76,7 +109,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction<'cached'>)
         return;
       }
       await interaction.deferReply();
-      const session = await joinChannel(channel);
+      const session = await joinChannel(channel, interaction.channel?.isSendable() ? interaction.channel : undefined);
       const how = session.mode === 'wake' ? `say "${config.botName}" to talk to me` : "I'll reply to everything";
       await interaction.editReply(`Joined ${channel.name}. Listening — ${how}.`);
       return;
@@ -109,38 +142,35 @@ async function handleCommand(interaction: ChatInputCommandInteraction<'cached'>)
         return;
       }
       await interaction.reply({ content: 'Speaking…', flags: MessageFlags.Ephemeral });
-      await session.speak(interaction.options.getString('text', true));
+      broker.command({ type: 'say', session: interaction.guildId, text: interaction.options.getString('text', true) }, 'command');
       return;
     }
   }
 }
 
-// Text chat: reply when the bot is @mentioned. Shares history with the voice conversation.
+// Text chat: reply when the bot is @mentioned. Its own broker lane, sharing history with voice.
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || !message.inGuild() || !message.mentions.has(client.user!)) return;
-  const conversation = conversationFor(message.guildId);
   const text = message.content.replace(/<@!?\d+>/g, '').trim();
   if (!text) return;
 
-  conversation.add({
-    speaker: message.member?.displayName ?? message.author.username,
-    text,
-    fromBot: false,
-    source: 'text',
-  });
-  try {
-    await message.channel.sendTyping();
-    const reply = await generateReply(conversation.turns);
-    conversation.add({ speaker: config.botName, text: reply, fromBot: true, source: 'text' });
-    await message.reply(reply || '…');
-  } catch (err) {
-    console.error('[text]', (err as Error).message);
-  }
+  broker.textMessage(
+    message.guildId,
+    {
+      speaker: message.member?.displayName ?? message.author.username,
+      user_id: message.author.id,
+      text,
+      channel: `#${message.channel.name}`,
+    },
+    (reply) => message.reply(reply),
+  );
+  message.channel.sendTyping().catch((err: Error) => console.error('[text]', err.message));
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
-    client.destroy().finally(() => process.exit(0));
+    // closeTts waits out a sentence being synthesized: exiting mid-inference aborts the process.
+    Promise.allSettled([agentApi?.close(), client.destroy(), closeTts()]).finally(() => process.exit(0));
   });
 }
 

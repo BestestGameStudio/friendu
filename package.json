@@ -7,8 +7,10 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "whisper": "whisper-server -m models/ggml-large-v3-turbo-q5_0.bin --host 127.0.0.1 --port 8178",
-    "test": "tsx --test \"tests/**/*.test.ts\""
+    "whisper": "whisper-server -m models/ggml-large-v3-turbo-q5_0.bin --host 127.0.0.1 --port 8178 -nf",
+    "test": "tsx --test \"tests/**/*.test.ts\"",
+    "ctl": "tsx scripts/friendu-ctl.ts",
+    "fake-bot": "tsx scripts/fake-bot.ts"
   },
   "dependencies": {
     "@discordjs/voice": "^0.19.2",
@@ -16,10 +18,12 @@
     "dotenv": "^18.0.9",
     "kokoro-js": "^1.2.1",
     "opusscript": "^0.1.1",
-    "prism-media": "^1.3.5"
+    "prism-media": "^1.3.5",
+    "ws": "^8.22.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }

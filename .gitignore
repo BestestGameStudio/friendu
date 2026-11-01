@@ -2,3 +2,4 @@ node_modules/
 models/
 .env
 recordings/
+.friendu-agent-token

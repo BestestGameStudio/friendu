@@ -3,7 +3,7 @@ process.env.WAKE_WORDS = 'friendu,friend you,friend u,frendu';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { mentionsBot } = await import('../src/conversation.js');
+const { isWakeOnly, mentionsBot } = await import('../src/conversation.js');
 
 const POSITIVE = [
   'friendu',                            // exact
@@ -37,4 +37,13 @@ test('wake variants trigger', () => {
 
 test('ordinary speech does not trigger', () => {
   for (const text of NEGATIVE) assert.ok(!mentionsBot(text), `should not trigger: "${text}"`);
+});
+
+test('name-only utterances wait for the follow-up', () => {
+  for (const text of ['Friendu.', 'Friendu?', 'hey friendu', 'friend you', 'okay, frendu']) {
+    assert.ok(isWakeOnly(text), `should be name-only: "${text}"`);
+  }
+  for (const text of ['friendu what time is it', 'hey friendu how are you', 'hello there', 'my friend']) {
+    assert.ok(!isWakeOnly(text), `should not be name-only: "${text}"`);
+  }
 });

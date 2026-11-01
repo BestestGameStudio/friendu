@@ -2,6 +2,7 @@
 // directly, using the repo's own joinChannel - for testing without a human /join.
 // Requires DISCORD_TOKEN in the environment. Untracked-free dev tool: pnpm tsx join-direct.mts
 import { readFileSync } from 'node:fs';
+import { installCrashHandlers } from './src/crash.js';
 if (!process.env.DISCORD_TOKEN && process.env.DISCORD_TOKEN_FILE) {
   process.env.DISCORD_TOKEN = readFileSync(process.env.DISCORD_TOKEN_FILE, 'utf8').trim();
 }
@@ -10,6 +11,7 @@ const JOIN_CHANNEL_ID = process.env.JOIN_CHANNEL_ID ?? '732346072122261504';
 const { Client, GatewayIntentBits, Events } = await import('discord.js');
 const { joinChannel } = await import('./src/voice.js');
 const { loadTts } = await import('./src/tts.js');
+installCrashHandlers(); // main thread only; Kokoro loads (and replaces its handlers) in tts.ts's worker
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages] });
 client.once(Events.ClientReady, async (c) => {
   console.log(`Logged in as ${c.user.tag}`);

@@ -14,11 +14,19 @@ const MAX_TURNS = 40;
 export class Conversation {
   readonly turns: Turn[] = [];
 
-  add(turn: Omit<Turn, 'at'>): void {
-    this.turns.push({ ...turn, at: Date.now() });
+  /** Append a line; returns it, so it can be corrected later (a reply cut short by barge-in). */
+  add(turn: Omit<Turn, 'at'>): Turn {
+    const entry = { ...turn, at: Date.now() };
+    this.turns.push(entry);
     if (this.turns.length > MAX_TURNS) this.turns.splice(0, this.turns.length - MAX_TURNS);
     const tag = turn.source === 'text' ? '[text]' : '[voice]';
     console.log(`${tag} ${turn.speaker}: ${turn.text}`);
+    return entry;
+  }
+
+  remove(entry: Turn): void {
+    const i = this.turns.indexOf(entry);
+    if (i >= 0) this.turns.splice(i, 1);
   }
 }
 
@@ -62,14 +70,28 @@ function fuzzyHit(run: string): boolean {
   return false;
 }
 
-export function mentionsBot(text: string): boolean {
-  const w = words(text);
+/** Word index range [start, end) of the first wake-word hit, if any. */
+function wakeMatch(w: string[]): { start: number; end: number } | undefined {
   for (let i = 0; i < w.length; i++) {
     let joined = '';
     for (let j = i; j < Math.min(i + 3, w.length); j++) {
       joined += w[j];
-      if (wakeWords.has(joined) || fuzzyHit(joined)) return true;
+      if (wakeWords.has(joined) || fuzzyHit(joined)) return { start: i, end: j + 1 };
     }
   }
-  return false;
+  return undefined;
+}
+
+export function mentionsBot(text: string): boolean {
+  return wakeMatch(words(text)) !== undefined;
+}
+
+/**
+ * The utterance is just the name, maybe with one other word ("Friendu?", "hey Friendu"): people
+ * often pause after the name, so the request itself arrives as the next utterance.
+ */
+export function isWakeOnly(text: string): boolean {
+  const w = words(text);
+  const hit = wakeMatch(w);
+  return hit !== undefined && w.length - (hit.end - hit.start) <= 1;
 }
