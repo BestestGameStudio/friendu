@@ -1,0 +1,28 @@
+import 'dotenv/config';
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing required env var ${name} (see .env.example)`);
+  return value;
+}
+
+export type RespondMode = 'wake' | 'always';
+
+const botName = process.env.BOT_NAME ?? 'Friendu';
+
+export const config = {
+  discordToken: required('DISCORD_TOKEN'),
+  guildId: process.env.DISCORD_GUILD_ID || undefined,
+  botName,
+  wakeWords: (process.env.WAKE_WORDS ?? botName)
+    .split(',')
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean)
+    .concat(botName.toLowerCase()),
+  respondMode: (process.env.RESPOND_MODE === 'always' ? 'always' : 'wake') as RespondMode,
+  ollamaUrl: process.env.OLLAMA_URL ?? 'http://127.0.0.1:11434',
+  ollamaModel: process.env.OLLAMA_MODEL ?? 'qwen3:8b',
+  whisperUrl: process.env.WHISPER_URL ?? 'http://127.0.0.1:8178',
+  kokoroVoice: process.env.KOKORO_VOICE ?? 'af_heart',
+  silenceMs: Number(process.env.SILENCE_MS ?? 900),
+};
