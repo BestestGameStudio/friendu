@@ -6,7 +6,8 @@ process.env.REPLY_PROVIDER = 'stdio';
 const { generateReply } = await import('../src/llm.js');
 
 // An operator (or another program) answers the request with one line on stdin, e.g.:
-//   (sleep 1; echo 'Name him Bubbles, obviously.') | pnpm tsx scripts/smoke-stdio.ts
+//   (sleep 1; echo '{"id":1,"reply":"Name him Bubbles, obviously."}') | pnpm tsx scripts/smoke-stdio.ts
+// Plain text lines also work and answer the currently open request.
 
 const reply = await generateReply([
   { speaker: 'Mitra', text: 'friendu what should I name my goldfish', fromBot: false, source: 'voice', at: Date.now() },
