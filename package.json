@@ -7,7 +7,8 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "whisper": "whisper-server -m models/ggml-large-v3-turbo-q5_0.bin --host 127.0.0.1 --port 8178"
+    "whisper": "whisper-server -m models/ggml-large-v3-turbo-q5_0.bin --host 127.0.0.1 --port 8178",
+    "test": "tsx --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@discordjs/voice": "^0.19.2",
