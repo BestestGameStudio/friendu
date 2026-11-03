@@ -42,6 +42,7 @@ export function conversationFor(guildId: string): Conversation {
 // up to three adjacent words joined together against the wake words with spacing removed.
 const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const wakeWords = new Set(config.wakeWords.map((w) => words(w).join('')));
+const stopWords = config.stopWords;
 
 // Levenshtein distance, for fuzzy wake matching.
 function editDistance(a: string, b: string): number {
@@ -94,4 +95,17 @@ export function isWakeOnly(text: string): boolean {
   const w = words(text);
   const hit = wakeMatch(w);
   return hit !== undefined && w.length - (hit.end - hit.start) <= 1;
+}
+
+/**
+ * The utterance addresses the bot and tells it to stop talking ("Walter, stop", "Friendu shut
+ * up"). Used to cut playback on purpose when VAD barge-in is off; ordinary chatter, including
+ * the word "stop" without the bot's name, does not match.
+ */
+export function isStopCommand(text: string): boolean {
+  const w = words(text);
+  const hit = wakeMatch(w);
+  if (!hit) return false;
+  const rest = ` ${w.filter((_, i) => i < hit.start || i >= hit.end).join(' ')} `;
+  return stopWords.some((stop) => rest.includes(` ${stop} `));
 }
