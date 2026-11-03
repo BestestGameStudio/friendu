@@ -1,9 +1,9 @@
 process.env.DISCORD_TOKEN ??= 'test';
-process.env.WAKE_WORDS = 'friendu,friend you,friend u,frendu';
+process.env.WAKE_WORDS = 'walter,friendu,friend you,friend u,frendu';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { isWakeOnly, mentionsBot } = await import('../src/conversation.js');
+const { isStopCommand, isWakeOnly, mentionsBot } = await import('../src/conversation.js');
 
 const POSITIVE = [
   'friendu',                            // exact
@@ -45,5 +45,28 @@ test('name-only utterances wait for the follow-up', () => {
   }
   for (const text of ['friendu what time is it', 'hey friendu how are you', 'hello there', 'my friend']) {
     assert.ok(!isWakeOnly(text), `should not be name-only: "${text}"`);
+  }
+});
+
+test('stop commands need the bot name and a stop word', () => {
+  for (const text of [
+    'friendu stop',
+    'hey friendu, stop',
+    'stop friendu',
+    'walter stop and also does the art with', // fuzzy: "walter" ~ one edit from a wake word
+    'friendu shut up',
+    'okay frendu enough',
+  ]) {
+    assert.ok(isStopCommand(text), `should be a stop command: "${text}"`);
+  }
+  for (const text of [
+    'stop',                       // no name
+    'hey stop that',              // no name
+    'friendu',                    // name only
+    'friendu what time is it',    // name, no stop word
+    'friendu stopping by later',  // "stopping" is not "stop"
+    'my friend said stop',        // blocklisted near-miss
+  ]) {
+    assert.ok(!isStopCommand(text), `should not be a stop command: "${text}"`);
   }
 });
