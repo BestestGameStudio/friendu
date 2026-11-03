@@ -62,6 +62,12 @@ export const config = {
   // Barge-in: someone talking over the bot's reply for longer than BARGE_IN_MS cuts it short.
   bargeIn: !['off', '0', 'false'].includes(process.env.BARGE_IN ?? 'on'),
   bargeInMs: Number(process.env.BARGE_IN_MS ?? 350),
+  // Words that, said with the bot's name, stop the reply it is speaking ("Walter, stop"). Checked
+  // on the transcript, so they still work with BARGE_IN=off, but they lag the speaker by STT time.
+  stopWords: (process.env.STOP_WORDS ?? 'stop,quiet,shut up,enough,cancel')
+    .split(',')
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean),
   // VOICE_DEBUG=1 logs the voice connection's encryption (DAVE) debug messages.
   voiceDebug: ['on', '1', 'true'].includes(process.env.VOICE_DEBUG ?? ''),
 };
