@@ -16,7 +16,7 @@ import prism from 'prism-media';
 import { Readable, type TransformCallback } from 'node:stream';
 import { config, type RespondMode } from './config.js';
 import { discordPcmSeconds, discordPcmToWhisper } from './audio.js';
-import { isWakeOnly, mentionsBot } from './conversation.js';
+import { isStopCommand, isWakeOnly, mentionsBot } from './conversation.js';
 import { transcribe } from './stt.js';
 import { nextFiller, synthesizeSentences } from './tts.js';
 import { broker, type FillerKind, type SpeechHooks, type TurnReason, type VoiceOutput } from './broker.js';
@@ -127,7 +127,15 @@ export class VoiceSession implements VoiceOutput {
     const opus = receiver.subscribe(userId, {
       end: { behavior: EndBehaviorType.AfterSilence, duration: config.silenceMs },
     });
-    const decoder = new TolerantDecoder({ rate: 48_000, channels: 2, frameSize: 960 });
+    let decoder: TolerantDecoder;
+    try {
+      decoder = new TolerantDecoder({ rate: 48_000, channels: 2, frameSize: 960 });
+    } catch (err) {
+      // A decoder that cannot even be built must not take the whole process (and the call) down.
+      console.error(`[decoder] user ${userId}: cannot create Opus decoder, utterance dropped:`, err);
+      opus.destroy();
+      return;
+    }
     const chunks: Buffer[] = [];
     let bytes = 0;
     const maxBytes = MAX_UTTERANCE_SECONDS * 48_000 * 4;
@@ -191,6 +199,9 @@ export class VoiceSession implements VoiceOutput {
     stages(`transcript ready (${speaker})`);
 
     const mentioned = mentionsBot(text);
+    // An addressed stop command cuts whatever the bot is saying, even with BARGE_IN=off: it is
+    // heard on the transcript, so it lands one utterance (silence + STT) behind the speaker.
+    if (mentioned && isStopCommand(text)) broker.bargeIn(this.guild.id, speaker);
     const addressed = nameUtt !== undefined || mentioned;
     // The name alone (in wake mode) opens no turn yet: the request usually comes next.
     const wakeOnly = this.mode === 'wake' && nameUtt === undefined && isWakeOnly(text);
