@@ -10,6 +10,7 @@ import type { BrokerEvent, Command, ReplyBroker } from './broker.js';
 //            FRIENDU_IO {"seq":3,"type":"utterance",...}             deltas, one line per event
 //            FRIENDU_IO {"seq":4,"type":"turn_ready","turn_id":1,...}
 //   stdin:   {"type":"say","turn_id":1,"text":"..."} | {"type":"pass","turn_id":1}
+//            {"type":"post","channel":"#general","text":"...","files":["https://.../x.gif"]}  (message a text channel; "posted" follows)
 //            {"type":"get_history","since_seq":0}   (answered with a "history" line)
 //            {"type":"stop"} | {"type":"stop","say_id":3}  (cut the bot off; "interrupted" follows)
 //            {"id":1,"reply":"..."}                 (protocol 1 form, = say for turn 1)
@@ -22,7 +23,7 @@ export const PREFIX = 'FRIENDU_IO';
 
 // Events an agent needs as they happen. speech_state and filler_played are bot-side timing
 // details; they stay in the log and come back from get_history.
-const STREAMED = new Set<BrokerEvent['type']>(['hello', 'utterance', 'text_message', 'turn_ready', 'turn_expired', 'reply', 'interrupted']);
+const STREAMED = new Set<BrokerEvent['type']>(['hello', 'utterance', 'text_message', 'turn_ready', 'turn_expired', 'reply', 'interrupted', 'posted']);
 
 // Set once stdout breaks (the reader went away): protocol frames stop there.
 let stdoutBroken = false;
@@ -102,13 +103,24 @@ export function parseLine(line: string): Command | { error: string } {
         ...(sayId !== undefined && { say_id: sayId }),
       };
     }
+    case 'post': {
+      if (typeof obj.channel !== 'string' || !obj.channel.trim()) return { error: 'post needs "channel" (a channel id or name)' };
+      if (obj.text !== undefined && typeof obj.text !== 'string') return { error: '"text" must be a string' };
+      const files = obj.files;
+      if (files !== undefined && (!Array.isArray(files) || files.some((f) => typeof f !== 'string' || !f))) {
+        return { error: '"files" must be an array of image URLs or names of files in media/' };
+      }
+      const text = typeof obj.text === 'string' ? obj.text.trim() : '';
+      if (!text && !files?.length) return { error: 'post needs "text" or "files"' };
+      return { type: 'post', channel: obj.channel.trim(), text, ...(files && { files: files as string[] }) };
+    }
     case 'get_history': {
       const since = obj.since_seq ?? 0;
       if (typeof since !== 'number' || !Number.isInteger(since)) return { error: '"since_seq" must be an integer' };
       return { type: 'get_history', since_seq: since };
     }
     default:
-      return { error: `unknown "type" ${JSON.stringify(obj.type)} (say, pass, stop, get_history)` };
+      return { error: `unknown "type" ${JSON.stringify(obj.type)} (say, pass, stop, post, get_history)` };
   }
 }
 

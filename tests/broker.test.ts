@@ -425,3 +425,27 @@ test('barge-in needs the voice to stay active past the threshold', () => {
   mock.timers.tick(1_000);
   assert.deepEqual(fired, ['u1']);
 });
+
+test('post goes through the channel poster, is remembered, and reports a posted event', async () => {
+  const { b: broker } = setup();
+  const seen: unknown[] = [];
+  broker.subscribe((e) => e.type === 'posted' && seen.push(e));
+  assert.deepEqual(broker.command({ type: 'post', channel: 'general', text: 'hi' }), { ok: false, error: 'posting to channels is not available' });
+  broker.setChannelPoster(async (channel) => {
+    if (channel === 'nope') throw new Error('no channel "nope"');
+    return { guild_id: 'g1', channel_id: '42', channel_name: 'general' };
+  });
+  assert.equal(broker.command({ type: 'post', channel: 'general', text: 'x'.repeat(2001) }).ok, false);
+  assert.equal(broker.command({ type: 'post', channel: 'general', text: '', files: [] }).ok, false);
+  assert.equal(broker.command({ type: 'post', channel: 'general', text: 'x', files: ['1', '2', '3', '4', '5'] }).ok, false);
+  assert.deepEqual(broker.command({ type: 'post', channel: 'general', text: 'hi' }), { ok: true });
+  assert.deepEqual(broker.command({ type: 'post', channel: 'nope', text: 'hi' }), { ok: true });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(
+    (seen as Array<Record<string, unknown>>).map(({ ok, channel, error }) => ({ ok, channel, error })),
+    [
+      { ok: true, channel: '#general', error: undefined },
+      { ok: false, channel: 'nope', error: 'no channel "nope"' },
+    ],
+  );
+});

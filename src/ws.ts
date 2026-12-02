@@ -68,7 +68,7 @@ export function parseRequest(obj: Body): Request | { error: string } {
     if (typeof v === 'object') return v;
     if (v !== undefined) fields[key] = v;
   }
-  for (const key of ['session', 'text'] as const) {
+  for (const key of ['session', 'text', 'channel'] as const) {
     const v = optStr(key);
     if (typeof v === 'object') return v;
     if (v !== undefined) fields[key] = v;
@@ -93,6 +93,16 @@ export function parseRequest(obj: Body): Request | { error: string } {
       return pick(['turn_id']);
     case 'stop':
       return pick(['session', 'say_id']);
+    case 'post':
+      if (typeof fields.channel !== 'string' || !fields.channel.trim()) return { error: 'post needs "channel" (a channel id or name)' };
+      if (fields.text !== undefined && typeof fields.text !== 'string') return { error: '"text" must be a string' };
+      if (obj.files !== undefined && (!Array.isArray(obj.files) || obj.files.some((f) => typeof f !== 'string' || !f))) {
+        return { error: '"files" must be an array of image URLs or names of files in media/' };
+      }
+      if (!(typeof fields.text === 'string' && fields.text.trim()) && !(Array.isArray(obj.files) && obj.files.length)) {
+        return { error: 'post needs "text" or "files"' };
+      }
+      return pick(['channel', 'text'], obj.files !== undefined ? { files: obj.files } : {});
     case 'get_history':
     case 'subscribe':
       return pick(['since_seq']);
@@ -100,7 +110,7 @@ export function parseRequest(obj: Body): Request | { error: string } {
       return pick(['since_seq', 'session', 'timeout_ms']);
     default:
       return {
-        error: `unknown "type" ${JSON.stringify(obj.type)} (say, say_chunk, pass, stop, get_history, wait_for_turn, subscribe)`,
+        error: `unknown "type" ${JSON.stringify(obj.type)} (say, say_chunk, pass, stop, post, get_history, wait_for_turn, subscribe)`,
       };
   }
 }
@@ -226,7 +236,7 @@ export async function startAgentApi(broker: ReplyBroker, opts: AgentApiOptions):
     if (req.method === 'GET' && url.pathname === '/health') return sendJson(res, 200, { ok: true, last_seq: broker.lastSeq });
     if (!tokenMatches(requestToken(req, url), opts.token)) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
     const type = url.pathname.slice(1);
-    if (req.method !== 'POST' || !(ANSWERING.has(type) || type === 'stop' || type === 'get_history')) {
+    if (req.method !== 'POST' || !(ANSWERING.has(type) || type === 'stop' || type === 'post' || type === 'get_history')) {
       return sendJson(res, 404, { ok: false, error: `no such endpoint: ${req.method} ${url.pathname}` });
     }
     let body: Body;

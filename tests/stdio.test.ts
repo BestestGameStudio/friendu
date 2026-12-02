@@ -27,6 +27,20 @@ test('protocol 2 commands', () => {
   assert.deepEqual(parseLine('FRIENDU_IO {"type":"pass","turn_id":1}'), { type: 'pass', turn_id: 1 });
 });
 
+test('post command', () => {
+  assert.deepEqual(parseLine('{"type":"post","channel":" #general ","text":" Hello all. "}'), { type: 'post', channel: '#general', text: 'Hello all.' });
+  assert.deepEqual(parseLine('{"type":"post","channel":"general","files":["https://x.test/a.gif"]}'), {
+    type: 'post',
+    channel: 'general',
+    text: '',
+    files: ['https://x.test/a.gif'],
+  });
+  assert.ok('error' in parseLine('{"type":"post","channel":"general","files":"a.gif"}'));
+  assert.ok('error' in parseLine('{"type":"post","channel":"general"}'));
+  assert.ok('error' in parseLine('{"type":"post","text":"no channel"}'));
+  assert.ok('error' in parseLine('{"type":"post","channel":"general","text":"  "}'));
+});
+
 test('legacy and plain-text replies', () => {
   assert.deepEqual(parseLine('{"id":1,"reply":"Bubbles."}'), { type: 'say', turn_id: 1, text: 'Bubbles.' });
   assert.deepEqual(parseLine('{"id":"7","reply":"Bubbles."}'), { type: 'say', turn_id: 7, text: 'Bubbles.' });

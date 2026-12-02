@@ -50,7 +50,10 @@ type EventBody =
       by_speaker?: string;
     }
   | { type: 'filler_played'; turn_id: number; kind: FillerKind; text: string }
-  | { type: 'turn_expired'; turn_id: number; action: TimeoutAction | 'closed' };
+  | { type: 'turn_expired'; turn_id: number; action: TimeoutAction | 'closed' }
+  // Result of a `post` command (it completes after the command returned). `session` is the
+  // channel's guild, or '' when the post failed before the channel was known.
+  | { type: 'posted'; ok: boolean; channel: string; channel_id?: string; text: string; error?: string };
 
 export type BrokerEvent = { seq: number; at: number; session: string } & EventBody;
 export type TurnReadyEvent = Extract<BrokerEvent, { type: 'turn_ready' }>;
@@ -64,7 +67,10 @@ export type Command =
   | { type: 'say_chunk'; say_id?: number; turn_id?: number; session?: string; text: string; final?: boolean; if_stale?: 'speak' | 'drop' }
   // Cut speech short: one say, or every say and filler (in `session`, or everywhere).
   | { type: 'stop'; session?: string; say_id?: number }
-  | { type: 'get_history'; since_seq?: number };
+  | { type: 'get_history'; since_seq?: number }
+  // Unprompted text message in a Discord channel: `channel` is a channel id, or a name (with or
+  // without #). Outcome arrives later as a `posted` event.
+  | { type: 'post'; channel: string; text: string; files?: string[] };
 
 export type CommandResult =
   | { ok: true; say_id?: number; delivered?: Delivery; events?: BrokerEvent[]; stopped?: number[] }
@@ -102,6 +108,9 @@ export interface VoiceOutput {
    */
   stop?(sayIds?: number[]): void;
 }
+
+/** Sends `text` to a text channel; rejects when it is unknown, not sendable, or Discord refuses. */
+export type ChannelPoster = (channel: string, text: string, files: string[]) => Promise<{ guild_id: string; channel_id: string; channel_name: string }>;
 
 /** Produces a reply for an expired turn (the local model); the signal aborts it if the agent wins. */
 export type Fallback = (turn: TurnInfo, signal: AbortSignal) => Promise<string>;
@@ -179,6 +188,7 @@ export class ReplyBroker {
   private readonly streams = new Map<number, SayStream>();
   private readonly speeches = new Map<number, Speech>();
   private fallback?: Fallback;
+  private poster?: ChannelPoster;
   private clients = 0;
 
   constructor(opts: Partial<BrokerOptions> = {}) {
@@ -262,6 +272,11 @@ export class ReplyBroker {
     this.fallback = fallback;
   }
 
+  /** Where `post` commands go (the Discord client); without one, `post` is rejected. */
+  setChannelPoster(poster: ChannelPoster | undefined): void {
+    this.poster = poster;
+  }
+
   turn(turnId: number): TurnInfo | undefined {
     const t = this.turns.get(turnId);
     return t && { turn_id: t.turn_id, session: t.session, lane: t.lane, reason: t.reason, utt_ids: [...t.utt_ids], status: t.status };
@@ -279,9 +294,30 @@ export class ReplyBroker {
         return this.stop(cmd);
       case 'get_history':
         return { ok: true, events: this.eventsSince(cmd.since_seq ?? 0) };
+      case 'post':
+        return this.post(cmd);
       default:
         return { ok: false, error: `unknown command type ${JSON.stringify((cmd as { type: unknown }).type)}` };
     }
+  }
+
+  private post(cmd: Extract<Command, { type: 'post' }>): CommandResult {
+    const text = cmd.text?.trim() ?? '';
+    const files = cmd.files ?? [];
+    if (!this.poster) return { ok: false, error: 'posting to channels is not available' };
+    if (!cmd.channel?.trim()) return { ok: false, error: 'post needs a "channel" (id or name)' };
+    if (!text && !files.length) return { ok: false, error: 'post needs "text" or "files"' };
+    if (files.length > 4) return { ok: false, error: 'at most 4 files per post' };
+    if (text.length > 2000) return { ok: false, error: `text is ${text.length} characters; Discord allows 2000` };
+    this.poster(cmd.channel.trim(), text, files).then(
+      (sent) => {
+        // The bot said it, so the local history and later replies know it did.
+        conversationFor(sent.guild_id).add({ speaker: config.botName, text: `(posted in #${sent.channel_name}) ${text}${files.length ? ` [${files.length} attachment(s)]` : ''}`, fromBot: true, source: 'text' });
+        this.emit(sent.guild_id, { type: 'posted', ok: true, channel: `#${sent.channel_name}`, channel_id: sent.channel_id, text });
+      },
+      (err: Error) => this.emit('', { type: 'posted', ok: false, channel: cmd.channel, text, error: err.message }),
+    );
+    return { ok: true };
   }
 
   // ---- sessions (the bot side) ----

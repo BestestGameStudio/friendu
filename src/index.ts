@@ -7,8 +7,11 @@ import {
   MessageFlags,
   SlashCommandBuilder,
 } from 'discord.js';
+import { existsSync } from 'node:fs';
+import { dirname, resolve, sep, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { broker } from './broker.js';
+import { broker, type ChannelPoster } from './broker.js';
 import { attachLocalModel } from './llm.js';
 import { startStdio } from './stdio.js';
 import { serverToken } from './agent-token.js';
@@ -147,6 +150,33 @@ async function handleCommand(interaction: ChatInputCommandInteraction<'cached'>)
     }
   }
 }
+
+// Unprompted messages (the `post` command). A channel is an id, or a name looked up in the
+// configured guild (every guild the bot is in when none is configured). Only user mentions (<@id>) ping; @everyone and roles never do.
+const MEDIA_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'media');
+
+/** An attachment source: an https URL, or a file inside media/ (never any other local path). */
+function attachment(ref: string): string {
+  if (/^https:\/\//i.test(ref)) return ref;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(ref)) throw new Error(`only https URLs or files in media/ can be attached: ${ref}`);
+  const path = resolve(MEDIA_DIR, ref);
+  if (!path.startsWith(`${resolve(MEDIA_DIR)}${sep}`) || !existsSync(path)) throw new Error(`no such file in media/: ${ref}`);
+  return path;
+}
+
+const postToChannel: ChannelPoster = async (channelRef, text, files) => {
+  const ref = channelRef.replace(/^#/, '');
+  const guilds = config.guildId ? [client.guilds.cache.get(config.guildId)] : [...client.guilds.cache.values()];
+  const channel = /^\d+$/.test(ref)
+    ? await client.channels.fetch(ref).catch(() => null)
+    : guilds.flatMap((g) => (g ? [...g.channels.cache.values()] : [])).find((c) => c.name === ref && c.isTextBased());
+  if (!channel) throw new Error(`no channel ${JSON.stringify(channelRef)}`);
+  if (!channel.isTextBased() || channel.isDMBased() || !('send' in channel)) throw new Error(`#${ref} is not a text channel the bot can post in`);
+  const attachments = files.map(attachment);
+  await channel.send({ ...(text && { content: text }), ...(attachments.length && { files: attachments }), allowedMentions: { parse: ['users'] } });
+  return { guild_id: channel.guildId, channel_id: channel.id, channel_name: channel.name };
+};
+broker.setChannelPoster(postToChannel);
 
 // Text chat: reply when the bot is @mentioned. Its own broker lane, sharing history with voice.
 client.on(Events.MessageCreate, async (message) => {

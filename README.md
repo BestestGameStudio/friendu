@@ -172,6 +172,10 @@ stdin, one command per line (a single JSON object on one line; pretty-printed JS
   spoken in order, until a newer turn opens in that lane; after that they are posted as text
   like any late reply.
 - `{"type":"pass","turn_id":1}`: don't answer; cancels the turn's fillers and timeout.
+- `{"type":"post","channel":"#general","text":"..."}`: send a message to a text channel (an id, or a name looked
+  up in `DISCORD_GUILD_ID`'s server). Optional `"files":[...]` attaches up to 4 images or gifs: https URLs, or file names in a `media/` folder
+  next to `src/` (no other local paths). Max 2000 characters; `<@user_id>` mentions ping that user, `@everyone` and roles never do. A `posted` event reports the
+  result (`ok`, or `error`), and the bot remembers it said it. Also works over the agent API as `post`.
 - `{"type":"get_history","since_seq":0}`: answered with
   `FRIENDU_IO {"type":"history","events":[...]}` (the last 5000 events are kept).
 - `{"type":"stop"}`: stop speaking now: the sentence playing is cut off, and queued sentences,
