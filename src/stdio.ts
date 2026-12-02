@@ -1,110 +1,159 @@
-import { createInterface, type Interface } from 'node:readline';
+import { createInterface } from 'node:readline';
 import { config } from './config.js';
-import type { Turn } from './conversation.js';
-import { buildMessages } from './messages.js';
+import { conversationFor } from './conversation.js';
+import { buildMessages, SYSTEM_PROMPT } from './messages.js';
+import type { BrokerEvent, Command, ReplyBroker } from './broker.js';
 
-// Line protocol, so any operator (a person at a terminal, or another program) can
-// be the reply source:
-//   stdout:  FRIENDU_IO {"type":"reply_request","id":1,"transcript":"Mitra: ...\nFriendu: ..."}
-//   stdin:   {"id":1,"reply":"..."}   (exact, preferred for programs - stale lines for
-//            already-timed-out requests are ignored), or a plain text line (answers the
-//            currently open request; handy for a human, but a line meant for a request
-//            that just timed out can land on the next one).
+// Line protocol over the broker, so any operator (a person at a terminal, or another program,
+// such as an LLM agent) can be the reply source. Protocol 2 (default):
+//   stdout:  FRIENDU_IO {"type":"hello","protocol":2,...}            once, at startup
+//            FRIENDU_IO {"seq":3,"type":"utterance",...}             deltas, one line per event
+//            FRIENDU_IO {"seq":4,"type":"turn_ready","turn_id":1,...}
+//   stdin:   {"type":"say","turn_id":1,"text":"..."} | {"type":"pass","turn_id":1}
+//            {"type":"get_history","since_seq":0}   (answered with a "history" line)
+//            {"type":"stop"} | {"type":"stop","say_id":3}  (cut the bot off; "interrupted" follows)
+//            {"id":1,"reply":"..."}                 (protocol 1 form, = say for turn 1)
+//            a plain text line                      (= say for the oldest open turn)
+// Protocol 1 (STDIO_PROTOCOL=1) emits only the old reply_request frames, one per turn with the
+// whole transcript, and its id is the turn id. Both protocols accept every stdin form.
 // Regular logs stay unprefixed on stdout; only lines starting with FRIENDU_IO are protocol.
-const PREFIX = 'FRIENDU_IO';
+// Rejected stdin lines are reported on stderr, never on the stdout protocol channel.
+export const PREFIX = 'FRIENDU_IO';
 
-type Pending = { resolve: (text: string) => void; reject: (err: Error) => void; timer?: NodeJS.Timeout };
+// Events an agent needs as they happen. speech_state and filler_played are bot-side timing
+// details; they stay in the log and come back from get_history.
+const STREAMED = new Set<BrokerEvent['type']>(['hello', 'utterance', 'text_message', 'turn_ready', 'turn_expired', 'reply', 'interrupted']);
 
-let rl: Interface | undefined;
-let nextId = 1;
-const pending = new Map<number, Pending>();
-// Serialize requests so a voice reply and a text-chat reply never interleave on stdin.
-let queue: Promise<unknown> = Promise.resolve();
+// Set once stdout breaks (the reader went away): protocol frames stop there.
+let stdoutBroken = false;
+const write = (frame: object) => {
+  if (!stdoutBroken) process.stdout.write(`${PREFIX} ${JSON.stringify(frame)}\n`);
+};
 
-function stdinLines(): void {
-  if (rl) return;
-  rl = createInterface({ input: process.stdin, terminal: false });
-  rl.on('line', (line) => {
-    const msg = parseReply(line);
-    if (!msg) return;
-    // Exact id match when given; a bare reply answers the oldest open request
-    // (requests are serialized, so there is at most one).
-    const id = msg.id ?? pending.keys().next().value;
-    if (id === undefined) return; // stale line, nothing waiting
-    const p = pending.get(id);
-    if (!p) return; // stale line for a request that already timed out
-    pending.delete(id);
-    if (p.timer) clearTimeout(p.timer);
-    p.resolve(msg.text);
-  });
-  rl.on('close', () => {
-    rl = undefined;
-    // Operator went away: fail open requests fast instead of waiting out the timeout.
-    for (const [id, p] of pending) {
-      pending.delete(id);
-      if (p.timer) clearTimeout(p.timer);
-      p.reject(new Error('stdio stdin closed'));
-    }
-  });
+const logIgnored = (line: string, why: string) =>
+  console.error(`[stdio] ignored stdin line (${why}): ${line.length > 120 ? `${line.slice(0, 120)}…` : line}`);
+
+// A line that is clearly a piece of pretty-printed JSON ("reply": ..., a lone brace) rather than
+// a reply someone typed. Taking it as plain text would speak JSON syntax aloud.
+const JSON_FRAGMENT = /^(?:[{}\[\],]|"[^"]*"\s*:)/;
+
+/** An integer turn id, also accepted as a numeric string. */
+function turnId(value: unknown): number | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value === 'number' && Number.isInteger(value)) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value);
+  return null;
 }
 
-function parseReply(line: string): { id?: number; text: string } | undefined {
+/** A parsed stdin line as a broker command, or why it was rejected ('' = blank, silently skipped). */
+export function parseLine(line: string): Command | { error: string } {
   let trimmed = line.trim();
-  if (!trimmed) return undefined;
+  if (!trimmed) return { error: '' };
   if (trimmed.startsWith(PREFIX)) trimmed = trimmed.slice(PREFIX.length).trim();
-  if (trimmed.startsWith('{')) {
-    try {
-      const obj = JSON.parse(trimmed) as { id?: unknown; reply?: unknown };
-      if (typeof obj.reply === 'string' && obj.reply.trim()) {
-        const id = typeof obj.id === 'number' ? obj.id : undefined;
-        return { id, text: obj.reply.trim() };
-      }
-    } catch {
-      // not a protocol line we understand
+  if (!trimmed.startsWith('{')) {
+    if (JSON_FRAGMENT.test(trimmed)) {
+      return { error: 'looks like a fragment of multi-line JSON; send the whole object on one line' };
     }
-    return undefined;
+    return { type: 'say', text: trimmed };
   }
-  return { text: trimmed };
-}
 
-function askOnce(history: Turn[]): Promise<string> {
-  stdinLines();
-  const id = nextId++;
-  const transcript = buildMessages(history)
-    .filter((m) => m.role !== 'system')
-    .map((m) => m.content)
-    .join('\n');
-  process.stdout.write(`${PREFIX} ${JSON.stringify({ type: 'reply_request', id, transcript })}\n`);
-  return new Promise<string>((resolve, reject) => {
-    const p: Pending = { resolve, reject };
-    if (config.stdioReplyTimeoutMs > 0) {
-      p.timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error('stdio reply timeout'));
-      }, config.stdioReplyTimeoutMs);
-    }
-    pending.set(id, p);
-  });
-}
-
-/**
- * Reply source driven by stdio. If nobody answers within STDIO_REPLY_TIMEOUT_MS, or the
- * operator's stdin closes, fall back to the local model (when one is running).
- */
-export async function generateStdioReply(
-  history: Turn[],
-  fallback: (h: Turn[]) => Promise<string>,
-): Promise<string> {
-  const run = queue.then(() => askOnce(history));
-  queue = run.catch(() => {});
+  let obj: Record<string, unknown>;
   try {
-    return await run;
-  } catch (err) {
-    const msg = (err as Error).message;
-    if (msg === 'stdio reply timeout' || msg === 'stdio stdin closed') {
-      console.error(`[stdio] ${msg}, falling back to local model`);
-      return fallback(history);
-    }
-    throw err;
+    obj = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return { error: 'invalid JSON; a command must be one complete JSON object on a single line' };
   }
+  if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) return { error: 'not a JSON object' };
+
+  // Protocol 1: {"id":N,"reply":"..."}.
+  if (obj.type === undefined && 'reply' in obj) {
+    if (typeof obj.reply !== 'string' || !obj.reply.trim()) return { error: 'missing or empty "reply"' };
+    const id = turnId(obj.id);
+    if (id === null) return { error: '"id" must be an integer or numeric string' };
+    return { type: 'say', turn_id: id, text: obj.reply.trim() };
+  }
+
+  const id = turnId(obj.turn_id);
+  if (id === null) return { error: '"turn_id" must be an integer or numeric string' };
+  switch (obj.type) {
+    case 'say': {
+      if (typeof obj.text !== 'string' || !obj.text.trim()) return { error: 'missing or empty "text"' };
+      if (obj.if_stale !== undefined && obj.if_stale !== 'speak' && obj.if_stale !== 'drop') {
+        return { error: '"if_stale" must be "speak" or "drop"' };
+      }
+      if (obj.session !== undefined && typeof obj.session !== 'string') return { error: '"session" must be a string' };
+      return {
+        type: 'say',
+        turn_id: id,
+        text: obj.text.trim(),
+        ...(obj.session !== undefined && { session: obj.session as string }),
+        ...(obj.if_stale !== undefined && { if_stale: obj.if_stale as 'speak' | 'drop' }),
+      };
+    }
+    case 'pass':
+      if (id === undefined) return { error: 'pass needs "turn_id"' };
+      return { type: 'pass', turn_id: id };
+    case 'stop': {
+      const sayId = turnId(obj.say_id);
+      if (sayId === null) return { error: '"say_id" must be an integer or numeric string' };
+      return {
+        type: 'stop',
+        ...(typeof obj.session === 'string' && { session: obj.session }),
+        ...(sayId !== undefined && { say_id: sayId }),
+      };
+    }
+    case 'get_history': {
+      const since = obj.since_seq ?? 0;
+      if (typeof since !== 'number' || !Number.isInteger(since)) return { error: '"since_seq" must be an integer' };
+      return { type: 'get_history', since_seq: since };
+    }
+    default:
+      return { error: `unknown "type" ${JSON.stringify(obj.type)} (say, pass, stop, get_history)` };
+  }
+}
+
+/** Attach the stdio operator as a broker client. Stdin closing detaches it. */
+export function startStdio(broker: ReplyBroker, protocol: 1 | 2 = config.stdioProtocol): void {
+  const disconnect = broker.connect('stdio');
+  if (protocol === 2) {
+    write({ type: 'hello', protocol: 2, session: null, bot_name: config.botName, participants: [], persona_rules: SYSTEM_PROMPT });
+  }
+  broker.subscribe((event) => {
+    if (protocol === 2) {
+      if (STREAMED.has(event.type)) write(event);
+    } else if (event.type === 'turn_ready') {
+      const transcript = buildMessages(conversationFor(event.session).turns)
+        .filter((m) => m.role !== 'system')
+        .map((m) => m.content)
+        .join('\n');
+      write({ type: 'reply_request', id: event.turn_id, transcript });
+    }
+    if (event.type === 'turn_ready') console.log(`[stdio] turn #${event.turn_id} emitted`);
+  });
+
+  const rl = createInterface({ input: process.stdin, terminal: false });
+  rl.on('line', (line) => {
+    const cmd = parseLine(line);
+    if ('error' in cmd) {
+      if (cmd.error) logIgnored(line, cmd.error);
+      return;
+    }
+    const result = broker.command(cmd, 'agent');
+    if (!result.ok) return logIgnored(line, result.error);
+    if (cmd.type === 'get_history') write({ type: 'history', events: result.events });
+  });
+  // Operator went away: open turns get the timeout action now instead of waiting it out.
+  rl.on('close', () => {
+    if (!stdoutBroken) console.error('[stdio] stdin closed');
+    disconnect();
+  });
+  // Nobody reading stdout any more (EPIPE): the same as the operator leaving, not a crash.
+  // Every later console.log fails the same way, so only the first error is reported.
+  process.stdout.on('error', (err) => {
+    if (stdoutBroken) return;
+    stdoutBroken = true;
+    console.error(`[stdio] stdout failed (${err.message}); detaching the stdio operator`);
+    rl.close();
+    disconnect();
+  });
 }

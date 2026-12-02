@@ -1,4 +1,5 @@
 allowBuilds:
+  "@discordjs/opus": true
   esbuild: true
   onnxruntime-node: false
   protobufjs: false
