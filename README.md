@@ -370,6 +370,25 @@ transitions). Transcription gives up after `STT_TIMEOUT_MS` (20s) and logs why i
 (e.g. `ECONNREFUSED` when `pnpm whisper` isn't running). Anything uncaught is logged with its
 full stack on stderr.
 
+## Live relay (remote operator over email)
+
+`scripts/relay.py` connects stdio mode to a remote operator using a Gmail account you
+control: each reply request is emailed out, and reply emails containing
+`{"id":N,"reply":"..."}` are polled over IMAP and fed to the bot. Stdlib-only Python.
+
+```bash
+REPLY_PROVIDER=stdio STDIO_REPLY_TIMEOUT_MS=600000 \
+RELAY_EMAIL=you@gmail.com GMAIL_APP_PASSWORD=xxxx \
+python3 scripts/relay.py
+```
+
+App passwords come from https://myaccount.google.com/apppasswords (2FA required) and stay
+in your shell environment - never commit them. A Gmail filter archiving subjects with
+FRIENDU_IO keeps protocol mail out of the inbox. Expect replies tens of seconds after each
+turn (email round-trip plus operator time), so the timeout is raised and the local model
+still covers gaps when running. Everyone in the call should know a remote operator is
+answering. `python3 scripts/relay.py --selftest` checks the framing offline.
+
 ## Known limits
 
 - Barge-in and echo: Discord sends each person's audio separately, so the bot never hears
