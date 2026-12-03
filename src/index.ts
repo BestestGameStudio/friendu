@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
+import { giphyGif } from './gif.js';
 import { broker, type ChannelPoster } from './broker.js';
 import { attachLocalModel } from './llm.js';
 import { startStdio } from './stdio.js';
@@ -164,7 +165,7 @@ function attachment(ref: string): string {
   return path;
 }
 
-const postToChannel: ChannelPoster = async (channelRef, text, files) => {
+const postToChannel: ChannelPoster = async (channelRef, text, files, gif) => {
   const ref = channelRef.replace(/^#/, '');
   const guilds = config.guildId ? [client.guilds.cache.get(config.guildId)] : [...client.guilds.cache.values()];
   const channel = /^\d+$/.test(ref)
@@ -173,6 +174,7 @@ const postToChannel: ChannelPoster = async (channelRef, text, files) => {
   if (!channel) throw new Error(`no channel ${JSON.stringify(channelRef)}`);
   if (!channel.isTextBased() || channel.isDMBased() || !('send' in channel)) throw new Error(`#${ref} is not a text channel the bot can post in`);
   const attachments = files.map(attachment);
+  if (gif) attachments.push(await giphyGif(gif));
   await channel.send({ ...(text && { content: text }), ...(attachments.length && { files: attachments }), allowedMentions: { parse: ['users'] } });
   return { guild_id: channel.guildId, channel_id: channel.id, channel_name: channel.name };
 };

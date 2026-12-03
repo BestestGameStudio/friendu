@@ -99,10 +99,14 @@ export function parseRequest(obj: Body): Request | { error: string } {
       if (obj.files !== undefined && (!Array.isArray(obj.files) || obj.files.some((f) => typeof f !== 'string' || !f))) {
         return { error: '"files" must be an array of image URLs or names of files in media/' };
       }
-      if (!(typeof fields.text === 'string' && fields.text.trim()) && !(Array.isArray(obj.files) && obj.files.length)) {
-        return { error: 'post needs "text" or "files"' };
+      if (obj.gif !== undefined && (typeof obj.gif !== 'string' || !obj.gif.trim())) return { error: '"gif" must be a search phrase' };
+      if (!(typeof fields.text === 'string' && fields.text.trim()) && !(Array.isArray(obj.files) && obj.files.length) && !obj.gif) {
+        return { error: 'post needs "text", "files" or "gif"' };
       }
-      return pick(['channel', 'text'], obj.files !== undefined ? { files: obj.files } : {});
+      return pick(['channel', 'text'], {
+        ...(obj.files !== undefined && { files: obj.files }),
+        ...(typeof obj.gif === 'string' && { gif: obj.gif.trim() }),
+      });
     case 'get_history':
     case 'subscribe':
       return pick(['since_seq']);

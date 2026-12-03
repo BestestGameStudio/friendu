@@ -11,6 +11,7 @@ import type { BrokerEvent, Command, ReplyBroker } from './broker.js';
 //            FRIENDU_IO {"seq":4,"type":"turn_ready","turn_id":1,...}
 //   stdin:   {"type":"say","turn_id":1,"text":"..."} | {"type":"pass","turn_id":1}
 //            {"type":"post","channel":"#general","text":"...","files":["https://.../x.gif"]}  (message a text channel; "posted" follows)
+//            {"type":"post","channel":"#general","text":"...","gif":"jensen huang"}  (a Giphy search; the first result is posted)
 //            {"type":"get_history","since_seq":0}   (answered with a "history" line)
 //            {"type":"stop"} | {"type":"stop","say_id":3}  (cut the bot off; "interrupted" follows)
 //            {"id":1,"reply":"..."}                 (protocol 1 form, = say for turn 1)
@@ -110,9 +111,16 @@ export function parseLine(line: string): Command | { error: string } {
       if (files !== undefined && (!Array.isArray(files) || files.some((f) => typeof f !== 'string' || !f))) {
         return { error: '"files" must be an array of image URLs or names of files in media/' };
       }
+      if (obj.gif !== undefined && (typeof obj.gif !== 'string' || !obj.gif.trim())) return { error: '"gif" must be a search phrase' };
       const text = typeof obj.text === 'string' ? obj.text.trim() : '';
-      if (!text && !files?.length) return { error: 'post needs "text" or "files"' };
-      return { type: 'post', channel: obj.channel.trim(), text, ...(files && { files: files as string[] }) };
+      if (!text && !files?.length && !obj.gif) return { error: 'post needs "text", "files" or "gif"' };
+      return {
+        type: 'post',
+        channel: obj.channel.trim(),
+        text,
+        ...(files && { files: files as string[] }),
+        ...(typeof obj.gif === 'string' && { gif: obj.gif.trim() }),
+      };
     }
     case 'get_history': {
       const since = obj.since_seq ?? 0;

@@ -36,6 +36,8 @@ test('post command', () => {
     files: ['https://x.test/a.gif'],
   });
   assert.ok('error' in parseLine('{"type":"post","channel":"general","files":"a.gif"}'));
+  assert.deepEqual(parseLine('{"type":"post","channel":"general","gif":"jensen huang"}'), { type: 'post', channel: 'general', text: '', gif: 'jensen huang' });
+  assert.ok('error' in parseLine('{"type":"post","channel":"general","gif":"  "}'));
   assert.ok('error' in parseLine('{"type":"post","channel":"general"}'));
   assert.ok('error' in parseLine('{"type":"post","text":"no channel"}'));
   assert.ok('error' in parseLine('{"type":"post","channel":"general","text":"  "}'));

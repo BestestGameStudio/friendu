@@ -43,10 +43,16 @@ Replies go in through stdin, fed by `tail -f` on a file. Use `pnpm start`, never
 
 ## Monitor (only when addressed)
 
-Do not stream every utterance. Watch for `turn_ready` (and `hello`, crashes). Because the log can be
-oddly laid out, poll the whole file for new `turn_ready` events by `(at, type)` instead of `tail -F`.
-Monitors expire after 30 min: re-arm. When one fires, read context with
-`./scripts/transcript.py bot.log | tail -10` (`-f` to follow; handles NULs, duplicates, ordering).
+Do not stream every utterance. Run `./scripts/turn_watch.py bot.log` as the Monitor command. Each
+addressed turn arrives as one block: the turn id plus the last few transcript lines, with the lines
+that opened it marked `[ADDRESSED]`, so you can answer in a single step without reading the log
+(that read was a whole extra model round trip; replying took ~11 s median before, mostly model time).
+It also reports `HELLO` (a voice session started) and `CRASH/EOF`. It scans the whole file, so it
+survives logs that were overwritten or NUL-padded. Monitors expire after 30 min: re-arm.
+For more context use `./scripts/transcript.py bot.log | tail -20`.
+
+Latency: a smaller/lower-effort model for the replier (Haiku, low effort) is faster per step; the
+user picks it in the model menu (a session cannot re-price itself).
 
 ## Answering a turn
 
@@ -70,6 +76,10 @@ transcript exactly when asked what someone said.
 `@everyone` and roles never do. A `posted` event reports `ok` or `error`. Get user ids from the
 `utterance` events.
 
+- GIF requests: use Giphy. `{"type":"post","channel":"...","gif":"search phrase"}` runs a Giphy
+  search with `GIPHY_API_KEY` from `.env` and posts the top result (the bot does the lookup; you never
+  see or print the key). Use `text` with it for a caption. Wikimedia (`files`) is only for images you
+  have checked. If the search finds nothing, say so in the call and ask for a direct link.
 - Never guess an image URL: HEAD it for `200` and `image/gif|png`, or use Wikimedia's API
   (`commons.wikimedia.org/w/api.php?action=query&generator=search&...&prop=imageinfo&iiprop=url|mime|size`).
 - Delete or flag test posts to the user afterwards.

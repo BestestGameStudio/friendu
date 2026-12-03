@@ -70,7 +70,7 @@ export type Command =
   | { type: 'get_history'; since_seq?: number }
   // Unprompted text message in a Discord channel: `channel` is a channel id, or a name (with or
   // without #). Outcome arrives later as a `posted` event.
-  | { type: 'post'; channel: string; text: string; files?: string[] };
+  | { type: 'post'; channel: string; text: string; files?: string[]; gif?: string };
 
 export type CommandResult =
   | { ok: true; say_id?: number; delivered?: Delivery; events?: BrokerEvent[]; stopped?: number[] }
@@ -110,7 +110,7 @@ export interface VoiceOutput {
 }
 
 /** Sends `text` to a text channel; rejects when it is unknown, not sendable, or Discord refuses. */
-export type ChannelPoster = (channel: string, text: string, files: string[]) => Promise<{ guild_id: string; channel_id: string; channel_name: string }>;
+export type ChannelPoster = (channel: string, text: string, files: string[], gif?: string) => Promise<{ guild_id: string; channel_id: string; channel_name: string }>;
 
 /** Produces a reply for an expired turn (the local model); the signal aborts it if the agent wins. */
 export type Fallback = (turn: TurnInfo, signal: AbortSignal) => Promise<string>;
@@ -306,10 +306,10 @@ export class ReplyBroker {
     const files = cmd.files ?? [];
     if (!this.poster) return { ok: false, error: 'posting to channels is not available' };
     if (!cmd.channel?.trim()) return { ok: false, error: 'post needs a "channel" (id or name)' };
-    if (!text && !files.length) return { ok: false, error: 'post needs "text" or "files"' };
+    if (!text && !files.length && !cmd.gif) return { ok: false, error: 'post needs "text", "files" or "gif"' };
     if (files.length > 4) return { ok: false, error: 'at most 4 files per post' };
     if (text.length > 2000) return { ok: false, error: `text is ${text.length} characters; Discord allows 2000` };
-    this.poster(cmd.channel.trim(), text, files).then(
+    this.poster(cmd.channel.trim(), text, files, cmd.gif).then(
       (sent) => {
         // The bot said it, so the local history and later replies know it did.
         conversationFor(sent.guild_id).add({ speaker: config.botName, text: `(posted in #${sent.channel_name}) ${text}${files.length ? ` [${files.length} attachment(s)]` : ''}`, fromBot: true, source: 'text' });
