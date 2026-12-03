@@ -58,6 +58,9 @@ export const config = {
   kokoroVoice: process.env.KOKORO_VOICE ?? 'af_heart',
   // fp32 sounds best (~330MB on disk, more RAM); q8 is ~90MB and noticeably grainier.
   kokoroDtype: (KOKORO_DTYPES.find((d) => d === process.env.KOKORO_DTYPE) ?? 'fp32') as KokoroDtype,
+  // kokoro (default, in-process ONNX) or ming (Ming 3.0 0.5B over HTTP: scripts/ming_tts_server.py).
+  ttsEngine: process.env.TTS_ENGINE === 'ming' ? ('ming' as const) : ('kokoro' as const),
+  mingUrl: process.env.MING_URL ?? 'http://127.0.0.1:8190',
   silenceMs: Number(process.env.SILENCE_MS ?? 600),
   // Barge-in: someone talking over the bot's reply for longer than BARGE_IN_MS cuts it short.
   bargeIn: !['off', '0', 'false'].includes(process.env.BARGE_IN ?? 'on'),

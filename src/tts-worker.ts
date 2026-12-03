@@ -6,7 +6,7 @@ import { installCrashHandlers } from './crash.js';
 // hundred ms to seconds per sentence, which on the main thread would stall Discord's voice packet
 // timing, barge-in and every other timer. Nothing here touches Discord or config.
 
-export type TtsWorkerData = { dtype: string; voice: string };
+export type TtsWorkerData = { dtype: string; voice: string; engine: 'kokoro' | 'ming'; mingUrl: string };
 export type TtsRequest =
   | { id: number; op: 'warmup' }
   | { id: number; op: 'split'; text: string }
@@ -26,13 +26,33 @@ export type TtsResponse =
 installCrashHandlers();
 
 const port = parentPort!;
-const { dtype, voice } = workerData as TtsWorkerData;
-const model = KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-  dtype: dtype as 'fp32',
-  device: 'cpu',
-});
+const { dtype, voice, engine, mingUrl } = workerData as TtsWorkerData;
+// Kokoro loads in-process; Ming runs in its own Python service, so nothing loads here.
+const model =
+  engine === 'kokoro'
+    ? KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: dtype as 'fp32', device: 'cpu' })
+    : Promise.resolve(undefined);
 // A failed load is reported with each request instead of as an unhandled rejection.
 model.catch(() => {});
+
+/** Ming: one sentence over HTTP as float32 samples plus their rate. */
+async function mingGenerate(text: string, voiceName?: string): Promise<{ audio: Float32Array; sampling_rate: number }> {
+  const res = await fetch(`${mingUrl}/generate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text, ...(voiceName && { voice: voiceName }) }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!res.ok) throw new Error(`ming tts HTTP ${res.status}: ${await res.text()}`);
+  const buf = await res.arrayBuffer();
+  const audio = new Float32Array(buf.slice(0, buf.byteLength - (buf.byteLength % 4)));
+  return { audio, sampling_rate: Number(res.headers.get('x-sample-rate')) };
+}
+
+/** Ming has no sentence splitter of its own, so split on sentence ends here. */
+function splitSentences(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+}
 
 // Generation runs one request at a time, in order; split and cancel are answered right away.
 const queue: Extract<TtsRequest, { op: 'warmup' | 'generate' }>[] = [];
@@ -56,6 +76,10 @@ port.on('message', (msg: TtsRequest) => {
     }
     case 'split':
       try {
+        if (engine === 'ming') {
+          port.postMessage({ id: msg.id, ok: true, sentences: splitSentences(msg.text) } satisfies TtsResponse);
+          return;
+        }
         const splitter = new TextSplitterStream();
         splitter.push(msg.text);
         // Sync iteration flushes the tail. (`tts.stream(string)` never closes its splitter, so it
@@ -81,9 +105,12 @@ async function drain(): Promise<void> {
     const req = queue.shift();
     if (!req) break;
     try {
-      const tts = await model;
       const text = req.op === 'warmup' ? 'Hi.' : req.text;
-      const { audio, sampling_rate } = await tts.generate(text, { voice: ((req.op === 'generate' && req.voice) || voice) as 'af_heart' });
+      const voiceName = (req.op === 'generate' && req.voice) || voice;
+      const { audio, sampling_rate } =
+        engine === 'ming'
+          ? await mingGenerate(text, voiceName)
+          : await (await model)!.generate(text, { voice: voiceName as 'af_heart' });
       if (req.op === 'warmup') port.postMessage({ id: req.id, ok: true } satisfies TtsResponse);
       else port.postMessage({ id: req.id, ok: true, audio, sampling_rate } satisfies TtsResponse, [audio.buffer as ArrayBuffer]);
     } catch (err) {

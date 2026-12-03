@@ -21,7 +21,7 @@ const pending = new Map<number, Pending>();
 function getWorker(): Worker {
   if (worker) return worker;
   const w = new Worker(new URL('./tts-worker.ts', import.meta.url), {
-    workerData: { dtype: config.kokoroDtype, voice: config.kokoroVoice } satisfies TtsWorkerData,
+    workerData: { dtype: config.kokoroDtype, voice: config.kokoroVoice, engine: config.ttsEngine, mingUrl: config.mingUrl } satisfies TtsWorkerData,
     // Outside tsx (plain node with a loader of its own) the .ts entry still needs tsx.
     execArgv: process.execArgv.some((a) => a.includes('tsx')) ? undefined : [...process.execArgv, '--import', 'tsx'],
   });

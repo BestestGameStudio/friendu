@@ -173,9 +173,12 @@ const postToChannel: ChannelPoster = async (channelRef, text, files, gif) => {
     : guilds.flatMap((g) => (g ? [...g.channels.cache.values()] : [])).find((c) => c.name === ref && c.isTextBased());
   if (!channel) throw new Error(`no channel ${JSON.stringify(channelRef)}`);
   if (!channel.isTextBased() || channel.isDMBased() || !('send' in channel)) throw new Error(`#${ref} is not a text channel the bot can post in`);
+  // `@mabel` in a post becomes a real mention of the mabel bot, using MABEL_BOT_USER_ID from .env.
+  const mabelId = process.env.MABEL_BOT_USER_ID;
+  const body = mabelId ? text.replace(/@mabel\b/gi, `<@${mabelId}>`) : text;
   const attachments = files.map(attachment);
   if (gif) attachments.push(await giphyGif(gif));
-  await channel.send({ ...(text && { content: text }), ...(attachments.length && { files: attachments }), allowedMentions: { parse: ['users'] } });
+  await channel.send({ ...(body && { content: body }), ...(attachments.length && { files: attachments }), allowedMentions: { parse: ['users'] } });
   return { guild_id: channel.guildId, channel_id: channel.id, channel_name: channel.name };
 };
 broker.setChannelPoster(postToChannel);
